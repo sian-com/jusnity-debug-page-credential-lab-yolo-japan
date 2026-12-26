@@ -1,0 +1,5 @@
+{
+  "integration": ["notes:list", "notes:body", "notes:create"],
+  "staff": ["notes:list", "notes:body"],
+  "billing": ["invoices:read"]
+}

@@ -1,0 +1,5 @@
+[
+  {"number": "LAB-INV-0001", "company_code": "sample-a", "item": "掲載プラン（架空）", "amount": 30000},
+  {"number": "LAB-INV-0002", "company_code": "sample-a", "item": "掲載の延長（架空）", "amount": 12000},
+  {"number": "LAB-INV-0003", "company_code": "sample-b", "item": "掲載プラン（架空）", "amount": 30000}
+]

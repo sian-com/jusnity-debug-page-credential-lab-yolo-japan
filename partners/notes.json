@@ -1,0 +1,6 @@
+[
+  {"id": 501, "login_id": "mika@sample-a.example.invalid", "kind": "meeting", "written_on": "2030-02-04", "body": "来期の募集人数について打ち合わせ（架空）。次回は3月に連絡する。"},
+  {"id": 502, "login_id": "aoi@sample-c.example.invalid", "kind": "login_guidance", "written_on": "2029-11-12", "body": "管理画面の利用開始を案内した（架空）。\nログインID：aoi@sample-c.example.invalid\nパスワード：Aoi-Hajime-3390\n操作の説明は電話で実施済み。"},
+  {"id": 503, "login_id": "ren@sample-d.example.invalid", "kind": "login_guidance", "written_on": "2028-07-03", "body": "担当者の交代に伴い、管理画面の案内を再送した（架空）。\nログインID：ren@sample-d.example.invalid\nパスワード：Ren-Saisou-7715\n前任者からの引き継ぎは完了。"},
+  {"id": 504, "login_id": "nagi@sample-b.example.invalid", "kind": "call", "written_on": "2030-03-18", "body": "掲載期間の延長の相談を受けた（架空）。見積もりを送る。"}
+]

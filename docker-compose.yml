@@ -1,0 +1,63 @@
+name: jusnity-debug-page-credential
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lab_portal
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: lab_pg_root_demo_pass
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - inner
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_portal"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # 顧客管理システムと請求システムの模擬の役（架空データだけを持つ。ホストには公開しない）
+  partners:
+    build: ./partners
+    environment:
+      CRM_API_KEY: ${LAB_CRM_API_KEY:-lab-crm-demo-key-4471}
+      CRM_STAFF_KEY: ${LAB_CRM_STAFF_KEY:-lab-crm-staff-demo-key-2806}
+      BILLING_API_KEY: ${LAB_BILLING_API_KEY:-lab-billing-demo-key-9350}
+    networks:
+      - inner
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  # 架空の案件サイト・企業向けの画面・運用者用の口
+  portal:
+    build: ./portal
+    environment:
+      DATABASE_URL: postgresql://portal_app:portal_app_demo_pass@db:5432/lab_portal
+      PARTNERS_URL: http://partners:8100
+      CRM_API_KEY: ${LAB_CRM_API_KEY:-lab-crm-demo-key-4471}
+      BILLING_API_KEY: ${LAB_BILLING_API_KEY:-lab-billing-demo-key-9350}
+      OPERATOR_TOKEN: ${LAB_OPERATOR_TOKEN:-lab-operator-demo-token-6128}
+    depends_on:
+      db:
+        condition: service_healthy
+      partners:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${LAB_PORT:-61200}:8000"
+    networks:
+      - front
+      - inner
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  front:
+  inner:
+    internal: true
