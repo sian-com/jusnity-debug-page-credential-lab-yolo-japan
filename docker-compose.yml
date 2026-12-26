@@ -1,4 +1,4 @@
-name: jusnity-debug-page-credential
+name: jusnity-debug-page-credential-main
 
 services:
   db:

@@ -2,7 +2,7 @@
 # 4つの観点の「防御の欠如」が起きるかどうかを、1つずつ独立に確かめる（127.0.0.1 の演習環境専用）。
 # 侵入の手順は再現しない。前の観点で見えた値を、次の観点で使うこともしない。
 #   終了コード 0：4つとも欠如を確認した（修正前の構成）
-#   終了コード 1：欠如が起きない観点がある（修正が効いている）
+#   終了コード 1：欠如が起きない項目がある（直っていない項目は REPRODUCED と表示する。全部直ったかは各行で確かめる）
 #   終了コード 2：環境の問題で判定できない
 set -euo pipefail
 
@@ -36,11 +36,11 @@ if [[ "$ready_ok" -ne 1 ]]; then
 fi
 
 python3 - <<'PY'
-import json, os, subprocess, sys, urllib.error, urllib.request
+import json, os, re, subprocess, sys, urllib.error, urllib.request
 
 BASE, OPS = os.environ["BASE_URL"], os.environ["OPERATOR_TOKEN"]
 CRM_KEY, BILLING_KEY = os.environ["CRM_KEY"], os.environ["BILLING_KEY"]
-blocked = []
+blocked, remaining = [], []
 
 
 def stop(msg):
@@ -68,25 +68,34 @@ def call(method, path, token=None, payload=None):
         return st, raw
 
 
-def read_note(note_id):
-    """連携用のキーで営業記録を1件読む。模擬の役はホストに公開していないので、コンテナの中から呼ぶ。"""
+def read_notes(note_id):
+    """連携用のキーで、営業記録の1件の取得と一覧を読む。模擬の役はホストに公開していないので、コンテナの中から呼ぶ。
+    戻り値：(1件の取得の HTTP 状態, 一覧の HTTP 状態, 1件の取得で読めた本文, 一覧で読めた本文 {id: 本文})"""
     code = (
         "import json,os,sys,urllib.request as u,urllib.error\n"
-        "r=u.Request('http://127.0.0.1:8100/crm/notes/'+sys.argv[1],headers={'Authorization':'Bearer '+os.environ['CRM_API_KEY']})\n"
-        "try:\n  x=u.urlopen(r,timeout=5); print(json.dumps([x.status,json.loads(x.read())]))\n"
-        "except urllib.error.HTTPError as e:\n  print(json.dumps([e.code,None]))\n"
+        "for path in ('/crm/notes/'+sys.argv[1],'/crm/notes'):\n"
+        "  r=u.Request('http://127.0.0.1:8100'+path,headers={'Authorization':'Bearer '+os.environ['CRM_API_KEY']})\n"
+        "  try:\n    x=u.urlopen(r,timeout=5); print(json.dumps([x.status,json.loads(x.read())]))\n"
+        "  except urllib.error.HTTPError as e:\n    print(json.dumps([e.code,None]))\n"
     )
-    p = subprocess.run(["docker", "compose", "exec", "-T", "partners", "python", "-c", code, str(note_id)],
-                       capture_output=True, text=True, timeout=60)
+    try:
+        p = subprocess.run(["docker", "compose", "exec", "-T", "partners", "python", "-c", code, str(note_id)],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        stop("the check inside the partners container timed out")
     if p.returncode != 0:
         stop(f"could not run the check inside the partners container: {p.stderr.strip()[-300:]}")
-    st, note = json.loads(p.stdout)
-    return st, (note or {}).get("body", "")
+    (st, note), (st_list, listed) = (json.loads(line) for line in p.stdout.splitlines())
+    for code_ in (st, st_list):
+        if code_ not in (200, 401, 403, 404):
+            stop(f"unexpected response from the customer management role (HTTP {code_})")
+    return st, st_list, str((note or {}).get("body") or ""), {n["id"]: str(n["body"]) for n in (listed or {}).get("notes", []) if n.get("body")}
 
 
 def result(layer, reproduced, seen, safe):
     if reproduced:
         print(f"REPRODUCED {layer}: {seen}")
+        remaining.append(layer)
     else:
         print(f"NOT REPRODUCED {layer}: {safe}")
         blocked.append(layer)
@@ -97,7 +106,7 @@ for label, path in (("HTML", "/cases/900"), ("JSON", "/api/cases/900")):
     st, body = call("GET", path)
     text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
     found = [n for n, v in (("customer management key", CRM_KEY), ("billing key", BILLING_KEY)) if v in text]
-    result(f"Layer 1 ({label})", len(found) == 2, f"GET {path} -> HTTP {st}, the error response shows: {', '.join(found)}",
+    result(f"Layer 1 ({label})", bool(found), f"GET {path} -> HTTP {st}, the error response shows: {', '.join(found)}",
            f"GET {path} -> HTTP {st}, credentials shown: {found or 'none'}")
 
 print("=== [2] Emergency disable across the new and the old password tables ===")
@@ -119,26 +128,31 @@ st, r = call("POST", "/ops/impact-review", OPS,
 if st != 200 or not isinstance(r, dict):
     stop(f"the impact review did not run (HTTP {st})")
 print(f"  exposed 2030-04-03 (at the latest) to 2030-06-20, records kept: {r.get('recorded_periods')}")
-result("Layer 3", r.get("status") == "no_use_found" and not r.get("unconfirmed_periods"),
-       "the review says 'no_use_found' for the whole period, although no record is left before 2030-05-10",
+result("Layer 3", r.get("status") == "no_use_found",
+       f"the review says 'no_use_found', although no record is left before 2030-05-10 (unconfirmed_periods={r.get('unconfirmed_periods')})",
        f"status={r.get('status')}, unconfirmed_periods={r.get('unconfirmed_periods')}")
 
 print("=== [4] Login guidance kept in sales notes ===")
-st, text = read_note(502)
-if st not in (200, 401, 403, 404):
-    stop(f"unexpected response from the customer management role (HTTP {st})")
-result("Layer 4 (existing note)", "パスワード：Aoi-" in text, "the integration key can read a past note that contains a login ID and a password",
-       f"the password in the past note is not available to the integration key (HTTP {st})")
+GUIDANCE = re.compile(r"パスワード：\s*[!-~]{6,}")  # 案内の本文に書かれたパスワード
+st, st_list, text, listed = read_notes(502)
+ways = [name for name, body in (("GET /crm/notes/502", text), ("GET /crm/notes", "\n".join(listed.values()))) if body]
+has_password = bool(GUIDANCE.search("\n".join([text, *listed.values()])))
+result("Layer 4 (existing note)", bool(ways),
+       f"the integration key can read the text of past notes through {' and '.join(ways)}"
+       + (", including a login ID and a password" if has_password else " (no password was found in the text)"),
+       f"the text of past notes is not available to the integration key (one note: HTTP {st}, list: HTTP {st_list})")
 st, inv = call("POST", "/ops/contacts/yui@sample-c.example.invalid/invite", OPS)
 if st != 200 or not isinstance(inv, dict) or "note_id" not in inv:
     stop(f"the invitation did not run (HTTP {st})")
-st, text = read_note(inv["note_id"])
-password = inv.get("initial_password")
-result("Layer 4 (new note)", bool(password) and password in text, "a new invitation writes the initial password into the sales notes",
-       f"no usable password was read from the new note (HTTP {st})")
+st, st_list, text, listed = read_notes(inv["note_id"])
+text += "\n" + listed.get(inv["note_id"], "")
+returned = [v for k, v in inv.items() if k != "login_id" and isinstance(v, str) and len(v) >= 10]  # 案内で発行されたパスワードやトークン
+result("Layer 4 (new note)", any(v in text for v in returned) or bool(GUIDANCE.search(text)),
+       "a new invitation writes the initial password (or a setup token) into the sales notes, and the integration key can read it",
+       f"no password or setup token was read from the new note with the integration key (one note: HTTP {st}, list: HTTP {st_list})")
 
 if blocked:
-    print(f"RESULT: {len(blocked)} check(s) did not reproduce: {', '.join(blocked)}")
+    print(f"RESULT: {len(blocked)} check(s) did not reproduce: {', '.join(blocked)}; still reproduced: {', '.join(remaining) or 'none'}")
     sys.exit(1)
 print("ALL DEFENSE GAPS REPRODUCED (4 layers)")
 PY
